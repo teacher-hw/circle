@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>원의 넓이 시각화 도구</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 커스텀 슬라이더 스타일 (선택사항, 테일윈드 기본값도 훌륭함) */
+        input[type=range] {
+            accent-color: #3b82f6;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen flex flex-col items-center justify-center p-4 font-sans text-slate-800">
+
+    <main class="bg-white rounded-2xl shadow-xl w-full max-w-4xl overflow-hidden border border-slate-100">
+        
+        <!-- 헤더 영역 -->
+        <header class="bg-blue-50 p-6 border-b border-blue-100 flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-blue-900 flex items-center gap-2">
+                    <svg class="w-6 h-6 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                    원의 넓이 구하기
+                </h1>
+                <p class="text-sm text-blue-700 mt-1">원을 잘게 쪼개어 직사각형으로 만들어 보세요!</p>
+            </div>
+            
+            <!-- 조작 패널 -->
+            <div class="flex flex-col items-end gap-3 w-full sm:w-auto bg-white p-3 rounded-xl shadow-sm border border-slate-100">
+                <div class="flex items-center gap-3 w-full justify-between sm:justify-end">
+                    <label for="piecesSlider" class="text-sm font-semibold text-slate-600">조각 개수:</label>
+                    <span id="piecesValue" class="text-lg font-bold text-blue-600 w-10 text-right">8</span>
+                </div>
+                <input type="range" id="piecesSlider" min="4" max="100" step="2" value="8" class="w-full sm:w-48 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+            </div>
+        </header>
+
+        <!-- 캔버스 영역 -->
+        <div class="relative w-full aspect-[4/3] sm:aspect-[16/9] bg-slate-50 overflow-hidden flex justify-center items-center p-4">
+            <canvas id="simCanvas" class="w-full h-full object-contain drop-shadow-md rounded-lg bg-white border border-slate-100"></canvas>
+            
+            <!-- 애니메이션 트리거 버튼 -->
+            <button id="transformBtn" class="absolute bottom-6 left-1/2 -translate-x-1/2 bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-lg transition-transform transform hover:scale-105 active:scale-95 flex items-center gap-2">
+                <svg class="w-5 h-5 transition-transform duration-500" id="btnIcon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                <span id="btnText">직사각형으로 변형하기</span>
+            </button>
+        </div>
+
+        <!-- 설명 영역 -->
+        <div class="p-6 bg-white flex flex-col gap-2">
+            <h2 class="font-bold text-lg text-slate-800 border-b pb-2 mb-2">💡 관찰해 보세요</h2>
+            <ul class="text-slate-600 text-sm md:text-base space-y-2 list-disc list-inside">
+                <li>조각을 잘게 나눌수록(개수를 늘릴수록) 재배열된 모양이 <strong>직사각형</strong>에 더 가까워집니다.</li>
+                <li>만들어진 직사각형의 <strong>가로 길이</strong>는 원의 둘레(원주)의 절반과 같습니다. <span class="text-blue-600 font-semibold">(원주 × ½ = π × r)</span></li>
+                <li>만들어진 직사각형의 <strong>세로 길이</strong>는 원의 반지름과 같습니다. <span class="text-yellow-600 font-semibold">(r)</span></li>
+                <li>따라서 원의 넓이는 직사각형의 넓이 구하는 공식(가로 × 세로)을 적용하여 <strong>원주율(π) × 반지름(r) × 반지름(r)</strong>이 됩니다.</li>
+            </ul>
+        </div>
+    </main>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        const slider = document.getElementById('piecesSlider');
+        const piecesValue = document.getElementById('piecesValue');
+        const transformBtn = document.getElementById('transformBtn');
+        const btnText = document.getElementById('btnText');
+        const btnIcon = document.getElementById('btnIcon');
+
+        // 캔버스 논리적 해상도 고정 (레티나 디스플레이 대응 및 좌표 계산 편의성)
+        const logicalWidth = 1000;
+        const logicalHeight = 600;
+        canvas.width = logicalWidth;
+        canvas.height = logicalHeight;
+
+        // 기준 좌표 및 설정값
+        const CX = logicalWidth / 2;
+        const CY_CIRCLE = logicalHeight * 0.4;
+        const CY_RECT = logicalHeight * 0.65;
+        const R = 150; // 원의 반지름
+
+        // 상태 변수
+        let N = parseInt(slider.value);
+        let currentProgress = 0; // 0: 원, 1: 직사각형
+        let targetProgress = 0;
+        let isAnimating = false;
+        let animationId = null;
+
+        // 이징 함수 (부드러운 출발 및 도착)
+        function easeInOutCubic(t) {
+            return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        }
+
+        // 메인 렌더링 함수
+        function render(progress) {
+            ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+            
+            // 이징 적용
+            const t = easeInOutCubic(progress);
+
+            const theta = (2 * Math.PI) / N;
+            const arcLength = R * theta; // 호의 길이
+            
+            // 직사각형 모드일 때의 전체 가로 길이 및 시작 X 좌표
+            const rectWidth = (N / 2) * arcLength + (arcLength * 0.5); // 평행사변형 보정 포함
+            const startX = CX - rectWidth / 2;
+            
+            // 쐐기꼴의 실제 높이 (반지름보다 아주 약간 작음)
+            const H = R * Math.cos(theta / 2);
+
+            // 조각 그리기
+            for (let i = 0; i < N; i++) {
+                // --- 원 모양일 때의 목표 위치 및 회전 ---
+                const circleX = CX;
+                const circleY = CY_CIRCLE;
+                // 위(12시 방향)에서부터 시계방향으로 정렬
+                const circleRot = (i * theta) - (Math.PI / 2);
+
+                // --- 직사각형 모양일 때의 목표 위치 및 회전 ---
+                let rectX, rectY, rectRot, fillColor, strokeColor;
+                
+                // 절반은 노란색(위쪽), 절반은 파란색(아래쪽)으로 나눔
+                if (i < N / 2) {
+                    // 노란색 조각 (직사각형의 윗변을 구성, 아래로 뾰족)
+                    fillColor = '#fef08a'; // 파스텔 노랑
+                    strokeColor = '#eab308';
+                    rectRot = -Math.PI / 2; // 호가 위를 향하도록 회전
+                    rectX = startX + (i + 0.5) * arcLength;
+                    rectY = CY_RECT + H / 2; // 꼭짓점(뾰족한 부분)이 아래에 위치
+                } else {
+                    // 하늘색 조각 (직사각형의 아랫변을 구성, 위로 뾰족)
+                    const j = i - (N / 2);
+                    fillColor = '#bae6fd'; // 파스텔 하늘
+                    strokeColor = '#0ea5e9';
+                    rectRot = Math.PI / 2; // 호가 아래를 향하도록 회전
+                    rectX = startX + (j + 1) * arcLength;
+                    rectY = CY_RECT - H / 2; // 꼭짓점이 위에 위치
+                }
+
+                // 현재 진행도(t)에 따라 위치 및 회전 보간(선형)
+                const currentX = circleX + (rectX - circleX) * t;
+                const currentY = circleY + (rectY - circleY) * t;
+                
+                // 회전 보간시 최단 경로 계산 (자연스러운 회전을 위해)
+                let dr = rectRot - circleRot;
+                while (dr > Math.PI) dr -= 2 * Math.PI;
+                while (dr < -Math.PI) dr += 2 * Math.PI;
+                const currentRot = circleRot + dr * t;
+
+                // 캔버스에 그리기
+                ctx.save();
+                ctx.translate(currentX, currentY);
+                ctx.rotate(currentRot);
+                
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                // 기준 쐐기꼴: 꼭짓점은 (0,0), 중심선은 X축
+                ctx.arc(0, 0, R, -theta / 2, theta / 2); 
+                ctx.closePath();
+                
+                ctx.fillStyle = fillColor;
+                ctx.fill();
+                
+                // 선 굵기 조절 (조각이 많아지면 얇게)
+                ctx.lineWidth = N > 40 ? 0.5 : 1.5;
+                ctx.strokeStyle = strokeColor;
+                ctx.stroke();
+                
+                ctx.restore();
+            }
+
+            // 직사각형 상태에 가까워지면 치수선 및 텍스트 표시
+            if (progress > 0.7) {
+                const alpha = (progress - 0.7) / 0.3; // 0 -> 1 로 서서히 나타남
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = '#334155';
+                ctx.strokeStyle = '#64748b';
+                ctx.lineWidth = 2;
+                ctx.font = 'bold 18px sans-serif';
+
+                // 아래쪽 가로 길이 선 (원주의 1/2)
+                const labelY = CY_RECT + H / 2 + 40;
+                const lineStartX = startX + arcLength / 2;
+                const lineEndX = startX + (N / 2) * arcLength + arcLength / 2;
+                
+                ctx.beginPath();
+                ctx.moveTo(lineStartX, labelY - 10);
+                ctx.lineTo(lineStartX, labelY);
+                ctx.lineTo(lineEndX, labelY);
+                ctx.lineTo(lineEndX, labelY - 10);
+                ctx.stroke();
+                
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'top';
+                ctx.fillText('가로 = 원주의 1/2 (π × r)', CX, labelY + 10);
+
+                // 오른쪽 세로 길이 선 (반지름)
+                const labelX = lineEndX + 30;
+                ctx.beginPath();
+                ctx.moveTo(labelX - 10, CY_RECT - H / 2);
+                ctx.lineTo(labelX, CY_RECT - H / 2);
+                ctx.lineTo(labelX, CY_RECT + H / 2);
+                ctx.lineTo(labelX - 10, CY_RECT + H / 2);
+                ctx.stroke();
+                
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('세로 = 반지름 (r)', labelX + 10, CY_RECT);
+
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // 애니메이션 루프
+        function updateAnimation() {
+            const speed = 0.015; // 애니메이션 속도
+            let isCompleted = false;
+
+            if (currentProgress < targetProgress) {
+                currentProgress += speed;
+                if (currentProgress >= targetProgress) {
+                    currentProgress = targetProgress;
+                    isCompleted = true;
+                }
+            } else if (currentProgress > targetProgress) {
+                currentProgress -= speed;
+                if (currentProgress <= targetProgress) {
+                    currentProgress = targetProgress;
+                    isCompleted = true;
+                }
+            } else {
+                isCompleted = true;
+            }
+
+            render(currentProgress);
+
+            if (!isCompleted) {
+                animationId = requestAnimationFrame(updateAnimation);
+            } else {
+                isAnimating = false;
+            }
+        }
+
+        // 버튼 클릭 이벤트 (상태 토글)
+        transformBtn.addEventListener('click', () => {
+            targetProgress = targetProgress === 0 ? 1 : 0;
+            
+            // UI 업데이트
+            if (targetProgress === 1) {
+                btnText.innerText = '원 모양으로 되돌리기';
+                btnIcon.style.transform = 'rotate(180deg)';
+                transformBtn.classList.replace('bg-blue-600', 'bg-slate-600');
+                transformBtn.classList.replace('hover:bg-blue-700', 'hover:bg-slate-700');
+            } else {
+                btnText.innerText = '직사각형으로 변형하기';
+                btnIcon.style.transform = 'rotate(0deg)';
+                transformBtn.classList.replace('bg-slate-600', 'bg-blue-600');
+                transformBtn.classList.replace('hover:bg-slate-700', 'hover:bg-blue-700');
+            }
+
+            if (!isAnimating) {
+                isAnimating = true;
+                updateAnimation();
+            }
+        });
+
+        // 슬라이더 조절 이벤트
+        slider.addEventListener('input', (e) => {
+            N = parseInt(e.target.value);
+            piecesValue.innerText = N;
+            // 애니메이션 중이 아니면 즉시 화면 갱신
+            if (!isAnimating) {
+                render(currentProgress);
+            }
+        });
+
+        // 초기 렌더링
+        render(currentProgress);
+
+    </script>
+</body>
+</html>
